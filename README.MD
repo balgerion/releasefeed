@@ -31,6 +31,7 @@ releasefeed/
 │   ├── config.yaml       # configuration
 │   ├── state.json        # notification state (auto-created on first run)
 │   ├── alerted.json      # releases already notified (auto-created on first run)
+│   ├── release-lines.json # release lines seen so far, for ignore_backports (auto-created on first run)
 │   └── image/            # per-feed images (webp, png, svg)
 ├── internal/
 ├── Dockerfile
@@ -115,11 +116,13 @@ Backports
 
 Projects that maintain several release lines publish a patch for each of them, often on the same day: Argo CD `v3.6.3`, `v3.5.9` and `v3.4.15`, or k3s `v1.37.2`, `v1.36.6`, `v1.35.10` and `v1.34.13`. Whoever runs the newest line has no use for the others, and their notes repeat the same alert keywords.
 
-With `ignore_backports: true` a release is skipped, like one matched by `ignore_titles`, when the same feed lists a release of a higher `major.minor` line that was published before it. So `v3.5.9` goes once any `v3.6.x` older than it is in the feed, while the history of a single line stays: `v2.3.0` published before `v2.4.0` existed is not a backport.
+With `ignore_backports: true` a release is skipped, like one matched by `ignore_titles`, when the same feed has ever listed a release of a higher `major.minor` line that was published before it. So `v3.5.9` goes once any `v3.6.x` older than it has been in the feed, while the history of a single line stays: `v2.3.0` published before `v2.4.0` existed is not a backport.
 
 The line is the first `number.number` in the title, with or without a leading `v`, and the text in front of it names the product. Releases are compared only within one product, so a feed that carries `unifi-mcp-shared v0.6.45` next to `UniFi Network MCP v0.9.0` loses neither. Titles without a version are never skipped, and releases dropped by `ignore_titles` do not count: a `v3.7.0-rc1` that the defaults ignore does not turn `v3.6.3` into a backport.
 
-Two limits. The rule only sees what the upstream feed lists, ten entries on GitHub, so a backport is kept when no release of the newer line is among them. And it assumes you follow the newest line: while you stay on an older one on purpose, leave the option off for that feed, or its patches are skipped too. It is off by default because a project that changes its version scheme to smaller numbers (OpenDTU went from `2026.05.18` to `v26.11.11`) would have every new release skipped.
+`release-lines.json` next to `state.json` keeps, for every feed with the option, each line it has seen and the earliest publication date of that line. GitHub lists only ten entries, so without that memory a skipped backport came back as a new release once the entry that hid it dropped out: k3s `v1.35.11`, published three minutes before `v1.37.3` and hidden by `v1.37.2`, was notified on 2026-12-09, when release candidates had pushed `v1.37.2` out of the list. One entry per line is kept and never removed; a line published by mistake, such as a wrong `v100.0`, has to be deleted from the file by hand with releasefeed stopped, or everything after it is skipped.
+
+Two limits. The memory starts with the entries the feed lists at the first poll, so a backport is kept when no release of a newer line has been listed since. And the rule assumes you follow the newest line: while you stay on an older one on purpose, leave the option off for that feed, or its patches are skipped too. It is off by default because a project that changes its version scheme to smaller numbers (OpenDTU went from `2026.05.18` to `v26.11.11`) would have every new release skipped.
 
 ## Images
 
@@ -158,7 +161,7 @@ docker compose up -d
 docker logs releasefeed -f
 ```
 
-In the cluster it runs as the Deployment `releasefeed` in `applications/releasefeed` of `balgeriada/k3s`. `config.yaml` lives in that directory and reaches the Pod as a ConfigMap mounted over `config/config.yaml`, so a change to the feeds is a pull request there and rolls the Pod; `state.json` and `image/` stay on the claim `releasefeed-config` mounted at `config/`. Notifications go to the `releasefeed` route of `apprise-gw`, which hands them to Apprise.
+In the cluster it runs as the Deployment `releasefeed` in `applications/releasefeed` of `balgeriada/k3s`. `config.yaml` lives in that directory and reaches the Pod as a ConfigMap mounted over `config/config.yaml`, so a change to the feeds is a pull request there and rolls the Pod; `state.json`, `alerted.json`, `release-lines.json` and `image/` stay on the claim `releasefeed-config` mounted at `config/`. Notifications go to the `releasefeed` route of `apprise-gw`, which hands them to Apprise.
 
 ## Building
 
