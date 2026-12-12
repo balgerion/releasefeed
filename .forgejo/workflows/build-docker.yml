@@ -29,5 +29,3 @@ jobs:
             --data "${event}" \
             'http://argocd-image-updater-webhook.argocd.svc.cluster.local:8082/webhook?type=cloudevents' \
             || echo "::warning::Image Updater webhook failed, the digest arrives with the nightly run"
-      - name: cleanup
-        run: docker system prune -af
