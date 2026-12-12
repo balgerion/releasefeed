@@ -12,13 +12,25 @@ type State struct {
 	mu          sync.Mutex
 	path        string
 	alertedPath string
+	linesPath   string
 	feeds       map[string]map[string]time.Time
 	alerted     map[string]map[string]bool
+	lines       map[string][]ReleaseLine
 }
 
-func NewState(path, alertedPath string) (*State, error) {
-	s := &State{path: path, alertedPath: alertedPath, feeds: make(map[string]map[string]time.Time), alerted: make(map[string]map[string]bool)}
-	data, err := os.ReadFile(path)
+func NewState(path, alertedPath, linesPath string) (*State, error) {
+	s := &State{path: path, alertedPath: alertedPath, linesPath: linesPath, feeds: make(map[string]map[string]time.Time), alerted: make(map[string]map[string]bool), lines: make(map[string][]ReleaseLine)}
+	data, err := os.ReadFile(linesPath)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	if err == nil {
+		if err := json.Unmarshal(data, &s.lines); err != nil {
+			log.Printf("state: cannot parse %s, starting fresh: %v", linesPath, err)
+			s.lines = make(map[string][]ReleaseLine)
+		}
+	}
+	data, err = os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
@@ -66,6 +78,23 @@ func (s *State) Alerted(feed, id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.alerted[feed][id]
+}
+
+func (s *State) Lines(feed string) []ReleaseLine {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lines[feed]
+}
+
+func (s *State) SetLines(feed string, lines []ReleaseLine) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lines[feed] = lines
+	data, err := json.Marshal(s.lines)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(s.linesPath, data, 0644)
 }
 
 func (s *State) Replace(feed string, seen map[string]time.Time, alerted map[string]bool) error {

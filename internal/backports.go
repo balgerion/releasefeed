@@ -2,8 +2,10 @@ package internal
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var versionRe = regexp.MustCompile(`v?(\d+)\.(\d+)`)
@@ -35,31 +37,45 @@ func parseLine(title string) (versionLine, bool) {
 	return versionLine{product, major, minor}, true
 }
 
-func backports(releases []Release) map[string]bool {
-	lines := make([]versionLine, len(releases))
-	parsed := make([]bool, len(releases))
-	for i, r := range releases {
-		lines[i], parsed[i] = parseLine(r.Title)
-	}
-	found := map[string]bool{}
-	for i, r := range releases {
-		if !parsed[i] {
-			continue
-		}
-		for j, other := range releases {
-			if !parsed[j] || lines[j].product != lines[i].product {
-				continue
-			}
-			if lines[i].olderThan(lines[j]) && other.PublishedAt.Before(r.PublishedAt) {
-				found[r.ID] = true
-				break
-			}
-		}
-	}
-	return found
+type ReleaseLine struct {
+	Product string    `json:"product"`
+	Major   int       `json:"major"`
+	Minor   int       `json:"minor"`
+	Since   time.Time `json:"since"`
 }
 
-func (f Feed) Filter(releases []Release) []Release {
+func (l ReleaseLine) version() versionLine {
+	return versionLine{l.Product, l.Major, l.Minor}
+}
+
+func remember(known []ReleaseLine, releases []Release) []ReleaseLine {
+	lines := append([]ReleaseLine{}, known...)
+	for _, r := range releases {
+		v, ok := parseLine(r.Title)
+		if !ok {
+			continue
+		}
+		i := slices.IndexFunc(lines, func(l ReleaseLine) bool { return l.version() == v })
+		if i < 0 {
+			lines = append(lines, ReleaseLine{v.product, v.major, v.minor, r.PublishedAt})
+		} else if r.PublishedAt.Before(lines[i].Since) {
+			lines[i].Since = r.PublishedAt
+		}
+	}
+	return lines
+}
+
+func isBackport(r Release, lines []ReleaseLine) bool {
+	v, ok := parseLine(r.Title)
+	if !ok {
+		return false
+	}
+	return slices.ContainsFunc(lines, func(l ReleaseLine) bool {
+		return l.Product == v.product && v.olderThan(l.version()) && l.Since.Before(r.PublishedAt)
+	})
+}
+
+func (f Feed) Filter(releases []Release, known []ReleaseLine) ([]Release, []ReleaseLine) {
 	kept := make([]Release, 0, len(releases))
 	for _, r := range releases {
 		if !f.IgnoreTitle(r.Title) {
@@ -67,14 +83,8 @@ func (f Feed) Filter(releases []Release) []Release {
 		}
 	}
 	if !f.IgnoreBackports {
-		return kept
+		return kept, nil
 	}
-	old := backports(kept)
-	current := kept[:0]
-	for _, r := range kept {
-		if !old[r.ID] {
-			current = append(current, r)
-		}
-	}
-	return current
+	lines := remember(known, kept)
+	return slices.DeleteFunc(kept, func(r Release) bool { return isBackport(r, lines) }), lines
 }

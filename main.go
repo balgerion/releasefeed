@@ -19,7 +19,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	st, err := internal.NewState("config/state.json", "config/alerted.json")
+	st, err := internal.NewState("config/state.json", "config/alerted.json", "config/release-lines.json")
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -69,7 +69,13 @@ func main() {
 			seen := make(map[string]time.Time, len(releases))
 			alerted := make(map[string]bool, len(releases))
 			normalized := make([]internal.Release, 0, len(releases))
-			for _, r := range f.Filter(releases) {
+			current, lines := f.Filter(releases, st.Lines(f.Name))
+			if lines != nil {
+				if err := st.SetLines(f.Name, lines); err != nil {
+					log.Printf("state error: %v", err)
+				}
+			}
+			for _, r := range current {
 				r = internal.Normalize(r, f)
 				r.Image = f.Image
 				t, known := st.FirstSeen(f.Name, r.ID)
