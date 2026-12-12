@@ -13,7 +13,8 @@ func TestAlertedMigrationAndPersistence(t *testing.T) {
 	if err := os.WriteFile(seenPath, []byte(`{"qui":{"v1.33.0":"2026-10-19T08:34:26Z"}}`), 0644); err != nil {
 		t.Fatal(err)
 	}
-	st, err := NewState(seenPath, alertedPath)
+	linesPath := filepath.Join(dir, "release-lines.json")
+	st, err := NewState(seenPath, alertedPath, linesPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +28,7 @@ func TestAlertedMigrationAndPersistence(t *testing.T) {
 	if err := st.Replace("qui", map[string]time.Time{"v1.33.0": now, "v1.34.0": now}, map[string]bool{"v1.33.0": true, "v1.34.0": false}); err != nil {
 		t.Fatal(err)
 	}
-	st, err = NewState(seenPath, alertedPath)
+	st, err = NewState(seenPath, alertedPath, linesPath)
 	if err != nil {
 		t.Fatal(err)
 	}

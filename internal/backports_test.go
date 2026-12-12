@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -108,7 +109,94 @@ func TestFilterIgnoresBackports(t *testing.T) {
 	}
 	for _, c := range cases {
 		f := Feed{IgnoreBackports: true, ignoreTitles: []*regexp.Regexp{prerelease}}
-		if got := titles(f.Filter(c.in)); got != c.want {
+		kept, _ := f.Filter(c.in, nil)
+		if got := titles(kept); got != c.want {
+			t.Errorf("%s:\n got: %s\nwant: %s", c.name, got, c.want)
+		}
+	}
+}
+
+func TestFilterRemembersLinesThatLeftTheFeed(t *testing.T) {
+	prerelease := regexp.MustCompile(`(?i)[0-9][-._+]?rc`)
+	cases := []struct {
+		name  string
+		polls [][]Release
+		want  string
+	}{
+		{
+			"k3s: release candidates push out v1.37.2, which hid v1.36.7 and v1.35.11",
+			[][]Release{
+				releasesAt(
+					"2026-12-02T20:32 v1.37.3+k3s1",
+					"2026-12-02T20:29 v1.36.7+k3s1",
+					"2026-12-02T20:28 v1.35.11+k3s1",
+					"2026-11-03T17:32 v1.37.2+k3s1",
+				),
+				releasesAt(
+					"2026-12-09T16:50 v1.37.4-rc1+k3s1",
+					"2026-12-02T20:32 v1.37.3+k3s1",
+					"2026-12-02T20:29 v1.36.7+k3s1",
+					"2026-12-02T20:28 v1.35.11+k3s1",
+				),
+			},
+			"v1.37.3+k3s1",
+		},
+		{
+			"k3s: the older line comes minutes before the newest, with only release candidates left",
+			[][]Release{
+				releasesAt("2026-12-02T20:32 v1.37.3+k3s1"),
+				releasesAt(
+					"2026-12-14T20:28 v1.35.12+k3s1",
+					"2026-12-11T12:58 v1.37.4-rc3+k3s1",
+				),
+			},
+			"",
+		},
+		{
+			"cloudnative-pg: v1.29.1, which hid v1.28.4, leaves the feed",
+			[][]Release{
+				releasesAt(
+					"2026-11-17T11:31 v1.30.2",
+					"2026-06-29T16:36 v1.30.0",
+					"2026-06-29T16:06 v1.29.2",
+					"2026-06-29T15:38 v1.28.4",
+					"2026-05-08T14:33 v1.29.1",
+				),
+				releasesAt(
+					"2026-12-10T10:45 v1.30.3",
+					"2026-11-17T11:31 v1.30.2",
+					"2026-06-29T16:36 v1.30.0",
+					"2026-06-29T16:06 v1.29.2",
+					"2026-06-29T15:38 v1.28.4",
+				),
+			},
+			"v1.30.3, v1.30.2, v1.30.0, v1.29.2",
+		},
+		{
+			"an edit that moves the date of a line forward does not free its backports",
+			[][]Release{
+				releasesAt("2026-12-02T20:32 v1.37.3"),
+				releasesAt("2026-12-05T10:00 v1.37.3", "2026-12-04T10:00 v1.36.7"),
+			},
+			"v1.37.3",
+		},
+	}
+	for _, c := range cases {
+		dir := t.TempDir()
+		f := Feed{Name: "feed", IgnoreBackports: true, ignoreTitles: []*regexp.Regexp{prerelease}}
+		got := ""
+		for _, poll := range c.polls {
+			st, err := NewState(filepath.Join(dir, "state.json"), filepath.Join(dir, "alerted.json"), filepath.Join(dir, "release-lines.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			kept, lines := f.Filter(poll, st.Lines(f.Name))
+			if err := st.SetLines(f.Name, lines); err != nil {
+				t.Fatal(err)
+			}
+			got = titles(kept)
+		}
+		if got != c.want {
 			t.Errorf("%s:\n got: %s\nwant: %s", c.name, got, c.want)
 		}
 	}
@@ -120,7 +208,8 @@ func TestFilterKeepsBackportsByDefault(t *testing.T) {
 		"2026-11-24T18:20 v3.5.9",
 		"2026-11-18T10:00 v3.6.2",
 	)
-	if got := titles(Feed{}.Filter(in)); got != "v3.6.3, v3.5.9, v3.6.2" {
-		t.Errorf("got: %s", got)
+	kept, lines := Feed{}.Filter(in, nil)
+	if got := titles(kept); got != "v3.6.3, v3.5.9, v3.6.2" || lines != nil {
+		t.Errorf("got: %s, lines: %v", got, lines)
 	}
 }

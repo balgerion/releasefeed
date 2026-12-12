@@ -39,7 +39,7 @@ func TestStatePersistsFirstSeenTime(t *testing.T) {
 	path := t.TempDir() + "/state.json"
 	first := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
-	st, err := NewState(path, path+".alerted")
+	st, err := NewState(path, path+".alerted", path+".lines")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestStatePersistsFirstSeenTime(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	st2, err := NewState(path, path+".alerted")
+	st2, err := NewState(path, path+".alerted", path+".lines")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestStateStartsFreshFromOldFormat(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"a":"2026-01-01T00:00:00Z"}`), 0644); err != nil {
 		t.Fatal(err)
 	}
-	st, err := NewState(path, path+".alerted")
+	st, err := NewState(path, path+".alerted", path+".lines")
 	if err != nil {
 		t.Fatal(err)
 	}
