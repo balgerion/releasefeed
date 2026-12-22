@@ -1,0 +1,75 @@
+name: image
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - README.MD
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        arch: [arm64, amd64]
+    runs-on: docker-${{ matrix.arch }}
+    container:
+      image: docker:cli
+    steps:
+      - name: checkout
+        run: |
+          apk add --no-cache git
+          git init -q repo
+          git -C repo fetch -q --depth 1 "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" "${GITHUB_REF}"
+          git -C repo checkout -q FETCH_HEAD
+
+      - name: build
+        run: |
+          cd repo
+          docker build --pull -t "${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY}:latest-${{ matrix.arch }}" .
+
+      - name: push
+        if: github.event_name != 'pull_request'
+        env:
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: |
+          registry="${GITHUB_SERVER_URL#https://}"
+          image="${registry}/${GITHUB_REPOSITORY}"
+          echo "${REGISTRY_TOKEN}" \
+            | docker login "${registry}" -u "${GITHUB_REPOSITORY_OWNER}" --password-stdin
+          docker push "${image}:latest-${{ matrix.arch }}"
+
+  manifest:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: docker-arm64
+    container:
+      image: docker:cli
+    steps:
+      - name: merge architectures
+        env:
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: |
+          registry="${GITHUB_SERVER_URL#https://}"
+          image="${registry}/${GITHUB_REPOSITORY}"
+          echo "${REGISTRY_TOKEN}" \
+            | docker login "${registry}" -u "${GITHUB_REPOSITORY_OWNER}" --password-stdin
+          docker buildx imagetools create -t "${image}:latest" \
+            "${image}:latest-arm64" "${image}:latest-amd64"
+
+      - name: tell the image updater
+        env:
+          WEBHOOK_SECRET: ${{ secrets.IMAGE_UPDATER_WEBHOOK }}
+        run: |
+          apk add --no-cache curl
+          registry="${GITHUB_SERVER_URL#https://}"
+          event=$(printf '{"specversion":"1.0","type":"com.balgeriada.image.pushed","source":"%s/%s","id":"%s","data":{"registry":"%s","repository":"%s","tag":"latest"}}' \
+            "${GITHUB_SERVER_URL}" "${GITHUB_REPOSITORY}" "${GITHUB_RUN_ID}" "${registry}" "${GITHUB_REPOSITORY}")
+          curl -fsS --max-time 30 -X POST \
+            -H 'Content-Type: application/cloudevents+json' \
+            -H "X-Webhook-Secret: ${WEBHOOK_SECRET}" \
+            --data "${event}" \
+            'http://argocd-image-updater-webhook.argocd.svc.cluster.local:8082/webhook?type=cloudevents' \
+            || echo "::warning::Image Updater webhook failed, the digest arrives with the nightly run"
