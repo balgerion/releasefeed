@@ -42,6 +42,17 @@ func (c *Cache) Get(feed, title string) (Release, bool) {
 	return Release{}, false
 }
 
+func (c *Cache) Feed(name string) (string, []Release) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for feed, releases := range c.entries {
+		if strings.EqualFold(feed, name) {
+			return feed, releases
+		}
+	}
+	return "", nil
+}
+
 func (c *Cache) All() []Release {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -133,13 +144,31 @@ type apiRelease struct {
 	Content   string    `json:"content"`
 }
 
-func ReleasesHandler(cache *Cache) http.HandlerFunc {
+func ReleasesHandler(cache *Cache, history *History) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		feed := r.URL.Query().Get("feed")
 		q := strings.ToLower(r.URL.Query().Get("q"))
+		var since time.Time
+		if s := r.URL.Query().Get("since"); s != "" {
+			t, err := time.Parse(time.RFC3339, s)
+			if err != nil {
+				http.Error(w, "since must be a time such as 2026-12-22T18:35:00Z", http.StatusBadRequest)
+				return
+			}
+			since = t
+		}
+		var releases []Release
+		if feed == "" {
+			releases = cache.All()
+		} else if name, listed := cache.Feed(feed); name != "" {
+			releases = listed
+			if kept := history.Releases(name); len(kept) > len(listed) {
+				releases = kept
+			}
+		}
 		list := []apiRelease{}
-		for _, rel := range cache.All() {
-			if feed != "" && !strings.EqualFold(rel.FeedName, feed) {
+		for _, rel := range releases {
+			if !since.IsZero() && !rel.PublishedAt.After(since) {
 				continue
 			}
 			if q != "" && !strings.Contains(strings.ToLower(rel.Title+" "+rel.Content), q) {
