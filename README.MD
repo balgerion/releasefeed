@@ -18,7 +18,7 @@ GitHub release aggregator. Polls GitHub Atom feeds, filters the content and publ
 |---|---|
 | `GET /feed` | Combined Atom feed with all releases |
 | `GET /release/{name}/{title}` | Minimal HTML page for one release (e.g. `/release/Hyprland/v0.55.4`) — feed entry links point here so reader-mode scraping gets the filtered content instead of github.com clutter; includes a "View on GitHub" link, follows the system light/dark theme |
-| `GET /api/releases` | JSON list of the releases currently shown in `/feed`, newest first, with `feed`, `title`, `url`, `published` and the filtered `content`. `?feed=<name>` keeps one feed (case-insensitive), `?q=<text>` keeps releases whose title or content contains the text (case-insensitive); both combine, e.g. `/api/releases?feed=Renovate&q=breaking` |
+| `GET /api/releases` | JSON list of the releases currently shown in `/feed`, newest first, with `feed`, `title`, `url`, `published` and the filtered `content`. `?feed=<name>` keeps one feed (case-insensitive) and adds its older releases, see [History](#history); `?q=<text>` keeps releases whose title or content contains the text (case-insensitive); `?since=<time>` keeps releases published after an RFC 3339 time. They combine, e.g. `/api/releases?feed=Renovate&q=breaking&since=2026-12-01T00:00:00Z` |
 | `GET /status` | JSON status per feed: last successful fetch, entry count, last error, consecutive failures |
 | `GET /image/{file}` | Serves images from `config/image/` |
 | `GET /` | Health check — returns `ok` |
@@ -32,6 +32,7 @@ releasefeed/
 │   ├── state.json        # notification state (auto-created on first run)
 │   ├── alerted.json      # releases already notified (auto-created on first run)
 │   ├── release-lines.json # release lines seen so far, for ignore_backports (auto-created on first run)
+│   ├── history/          # releases kept per feed, only with `history` set (auto-created)
 │   └── image/            # per-feed images (webp, png, svg)
 ├── internal/
 ├── Dockerfile
@@ -61,6 +62,7 @@ releasefeed/
 |---|---|
 | `fetch_interval` | How often to poll feeds (e.g. `30m`, `1h`, `6h`) |
 | `max_entries` | Cap on releases shown per feed in `/feed` (default `10`) — each poll replaces the feed's entries with the N newest, older ones drop off |
+| `history` | Releases kept per feed on disk for `/api/releases?feed=<name>`, see [History](#history) (default: none) |
 | `alert_keywords` | Keywords that trigger a notification |
 | `exclude_sections` | Sections stripped from every feed |
 | `ignore_titles` | Case-insensitive regexes — matching releases are skipped entirely (e.g. `beta`, `-rc`) |
@@ -73,6 +75,7 @@ releasefeed/
 | `url` | yes | GitHub Atom feed URL (`/releases.atom`) |
 | `fetch_interval` | no | Overrides `defaults.fetch_interval` |
 | `max_entries` | no | Overrides `defaults.max_entries` |
+| `history` | no | Overrides `defaults.history` |
 | `image` | no | File name from `config/image/` |
 | `exclude_sections` | no | Extra sections to strip — merged with `defaults.exclude_sections` |
 | `regex_remove` | no | Regular expressions — matching HTML fragments are removed |
@@ -124,6 +127,26 @@ The line is the first `number.number` in the title, with or without a leading `v
 
 Two limits. The memory starts with the entries the feed lists at the first poll, so a backport is kept when no release of a newer line has been listed since. And the rule assumes you follow the newest line: while you stay on an older one on purpose, leave the option off for that feed, or its patches are skipped too. It is off by default because a project that changes its version scheme to smaller numbers (OpenDTU went from `2026.05.18` to `v26.11.11`) would have every new release skipped.
 
+History
+-------
+
+GitHub lists only the ten newest releases in `releases.atom` and offers no further pages, so a project that releases often loses its older notes within days, whatever `max_entries` says. With `history` set, in `defaults` or for a single feed, releasefeed keeps that many of the newest releases of a feed, those GitHub no longer lists included:
+
+```yaml
+defaults:
+  max_entries: 10
+  history: 30
+
+feeds:
+  - name: "Jackett"
+    url: "https://github.com/Jackett/Jackett/releases.atom"
+    history: 50
+```
+
+They are stored after filtering, one gzip file per feed in `config/history/`, written only when something changed, and read only when `/api/releases` is asked for that feed. `/feed`, `/api/releases` without `feed=` and the notifications work with the listed releases alone, so neither the memory nor the size of the feed grows with `history`.
+
+The history starts with the releases listed at the first poll and fills up from there. While a release is listed, its stored copy follows edits of the notes; afterwards it stays as it was. A release that the project deletes stays as well. A new pattern in `ignore_titles` and a lower `history` clean the file at the next poll, and a feed without `history` has its file removed.
+
 ## Images
 
 Each entry carries its image as `<media:thumbnail>`, as a small `<img>` at the top of the content, and as an Atom `<link rel="enclosure">` with the MIME type taken from the file extension. Readers that only look at enclosures for thumbnails (FreshRSS exposes enclosures through its Google Reader API, not `media:thumbnail`) pick it up from there.
@@ -161,7 +184,7 @@ docker compose up -d
 docker logs releasefeed -f
 ```
 
-In the cluster it runs as the Deployment `releasefeed` in `applications/releasefeed` of `balgeriada/k3s`. `config.yaml` lives in that directory and reaches the Pod as a ConfigMap mounted over `config/config.yaml`, so a change to the feeds is a pull request there and rolls the Pod; `state.json`, `alerted.json`, `release-lines.json` and `image/` stay on the claim `releasefeed-config` mounted at `config/`. Notifications go to the `releasefeed` route of `apprise-gw`, which hands them to Apprise.
+In the cluster it runs as the Deployment `releasefeed` in `applications/releasefeed` of `balgeriada/k3s`. `config.yaml` lives in that directory and reaches the Pod as a ConfigMap mounted over `config/config.yaml`, so a change to the feeds is a pull request there and rolls the Pod; `state.json`, `alerted.json`, `release-lines.json`, `history/` and `image/` stay on the claim `releasefeed-config` mounted at `config/`. Notifications go to the `releasefeed` route of `apprise-gw`, which hands them to Apprise.
 
 ## Building
 
