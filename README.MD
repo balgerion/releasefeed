@@ -165,4 +165,4 @@ In the cluster it runs as the Deployment `releasefeed` in `applications/releasef
 
 ## Building
 
-The `build-docker` workflow (`.forgejo/workflows/build-docker.yml`, started by hand) builds and pushes `git.balgeriada.com/balgerion/releasefeed:latest`, then posts a cloudevent to the Argo CD Image Updater webhook with the Actions secret `IMAGE_UPDATER_WEBHOOK`, so the new digest is committed to `balgeriada/k3s` within minutes instead of with the nightly run. Without the secret the step only warns.
+The `image` workflow (`.forgejo/workflows/image.yaml`) builds the image for arm64 and amd64 on every pull request without pushing it. The build runs the tests, so a pull request that breaks either shows it before the merge. After a merge to `main`, unless only this file changed, and when started by hand, it also pushes `git.balgeriada.com/balgerion/releasefeed:latest` for both architectures, then posts a cloudevent to the Argo CD Image Updater webhook, so the new digest is committed to `balgeriada/k3s` within minutes instead of with the nightly run. It needs the Actions secrets `REGISTRY_TOKEN` and `IMAGE_UPDATER_WEBHOOK`; without the second the last step only warns.
