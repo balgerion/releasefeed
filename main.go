@@ -25,13 +25,14 @@ func main() {
 	}
 
 	cache := internal.NewCache()
+	history := internal.NewHistory("config/history")
 	app := internal.NewApprise(cfg.Apprise.URL)
 	status := internal.NewStatusBoard()
 
 	http.Handle("/image/", http.StripPrefix("/image/", http.FileServer(http.Dir("config/image"))))
 	http.HandleFunc("/feed", internal.FeedHandler(cache, cfg.Server.BaseURL))
 	http.HandleFunc("/release/{name}/{title}", internal.ReleaseHandler(cache))
-	http.HandleFunc("/api/releases", internal.ReleasesHandler(cache))
+	http.HandleFunc("/api/releases", internal.ReleasesHandler(cache, history))
 	http.HandleFunc("/status", internal.StatusHandler(status))
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -110,6 +111,9 @@ func main() {
 			sort.Slice(normalized, func(i, j int) bool {
 				return normalized[i].PublishedAt.After(normalized[j].PublishedAt)
 			})
+			if err := history.Add(f, normalized); err != nil {
+				log.Printf("[%s] history error: %v", f.Name, err)
+			}
 			if len(normalized) > f.MaxEntries {
 				normalized = normalized[:f.MaxEntries]
 			}

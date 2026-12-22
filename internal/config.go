@@ -16,6 +16,7 @@ type Apprise struct {
 type Defaults struct {
 	FetchInterval   string   `yaml:"fetch_interval"`
 	MaxEntries      int      `yaml:"max_entries"`
+	History         int      `yaml:"history"`
 	AlertKeywords   []string `yaml:"alert_keywords"`
 	ExcludeSections []string `yaml:"exclude_sections"`
 	IgnoreTitles    []string `yaml:"ignore_titles"`
@@ -27,6 +28,7 @@ type Feed struct {
 	URL             string           `yaml:"url"`
 	FetchInterval   string           `yaml:"fetch_interval"`
 	MaxEntries      int              `yaml:"max_entries"`
+	History         int              `yaml:"history"`
 	ExcludeSections []string         `yaml:"exclude_sections"`
 	RegexRemove     []string         `yaml:"regex_remove"`
 	Image           string           `yaml:"image"`
@@ -96,6 +98,9 @@ func LoadConfig(path string) (*Config, error) {
 		}
 		if cfg.Feeds[i].MaxEntries == 0 {
 			cfg.Feeds[i].MaxEntries = cfg.Defaults.MaxEntries
+		}
+		if cfg.Feeds[i].History == 0 {
+			cfg.Feeds[i].History = cfg.Defaults.History
 		}
 		if cfg.Feeds[i].Image == "" {
 			cfg.Feeds[i].Image = cfg.Defaults.Image
